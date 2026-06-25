@@ -50,7 +50,15 @@ type EmailRecord struct {
 	CommitCount int
 }
 
-// Occurrence stores where an e-mail was first/last seen.
+// IPRecord collects statistics for a single IP address seen in commit messages.
+type IPRecord struct {
+	IP          string
+	FirstSeen   Occurrence
+	LastSeen    Occurrence
+	CommitCount int
+}
+
+// Occurrence stores where an e-mail or IP address was first/last seen.
 type Occurrence struct {
 	Repo string
 	SHA  string

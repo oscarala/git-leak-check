@@ -29,7 +29,7 @@ func PrintBanner(username string) {
 	magenta.Printf("  git-leak-check")
 	fmt.Printf("  —  scanning ")
 	bold.Printf("@%s\n", username)
-	faint.Println("  checking commit history for exposed e-mail addresses")
+	faint.Println("  checking commit history for exposed e-mail and IP addresses")
 }
 
 // PrintProgress prints a single-line progress update (overwrites previous line).
@@ -111,6 +111,59 @@ func PrintResults(w io.Writer, result *github.ScanResult) {
 	if warnings > 0 {
 		printFixHint(w)
 	}
+
+	printIPResults(w, result)
+}
+
+// printIPResults renders the table of IP addresses found in commit messages.
+func printIPResults(w io.Writer, result *github.ScanResult) {
+	ips := sortedIPRecords(result.IPs)
+	if len(ips) == 0 {
+		return
+	}
+
+	fmt.Fprintln(w)
+	bold.Fprintln(w, "  IP addresses found in commit messages")
+	fmt.Fprintln(w)
+
+	table := tablewriter.NewWriter(w)
+	table.SetHeader([]string{"IP Address", "Class", "Commits", "First seen in"})
+	table.SetBorder(false)
+	table.SetColumnSeparator("  ")
+	table.SetHeaderAlignment(tablewriter.ALIGN_LEFT)
+	table.SetAlignment(tablewriter.ALIGN_LEFT)
+	table.SetHeaderColor(
+		tablewriter.Colors{tablewriter.Bold},
+		tablewriter.Colors{tablewriter.Bold},
+		tablewriter.Colors{tablewriter.Bold},
+		tablewriter.Colors{tablewriter.Bold},
+	)
+
+	var public int
+	for _, rec := range ips {
+		cl := classify.ClassifyIP(rec.IP)
+		if cl == classify.IPPublic {
+			public++
+		}
+		table.Append([]string{
+			colorIP(rec.IP, cl),
+			colorIPClass(cl),
+			fmt.Sprintf("%d", rec.CommitCount),
+			repoShort(rec.FirstSeen.Repo),
+		})
+	}
+	table.Render()
+
+	fmt.Fprintln(w)
+	bold.Fprintf(w, "  %d", len(ips))
+	fmt.Fprintf(w, " unique IP address(es) found —  ")
+	if public > 0 {
+		red.Fprintf(w, "%d public", public)
+	} else {
+		green.Fprintf(w, "no public addresses")
+	}
+	fmt.Fprintf(w, "  ·  ")
+	faint.Fprintf(w, "%d private/reserved\n", len(ips)-public)
 }
 
 func printFixHint(w io.Writer) {
@@ -173,6 +226,20 @@ func colorClass(cl classify.Classification) string {
 	}
 }
 
+func colorIP(ip string, cl classify.IPClassification) string {
+	if cl == classify.IPPublic {
+		return red.Sprint(ip)
+	}
+	return ip
+}
+
+func colorIPClass(cl classify.IPClassification) string {
+	if cl == classify.IPPublic {
+		return red.Sprint("⚠  public")
+	}
+	return cyan.Sprint("private")
+}
+
 func repoShort(fullName string) string {
 	parts := strings.SplitN(fullName, "/", 2)
 	if len(parts) == 2 {
@@ -214,6 +281,33 @@ func sortedRecords(m map[string]*github.EmailRecord) []*github.EmailRecord {
 	}
 
 	// Simple insertion sort (N is typically tiny).
+	for i := 1; i < len(out); i++ {
+		key := out[i]
+		j := i - 1
+		for j >= 0 && (order(out[j]) > order(key) ||
+			(order(out[j]) == order(key) && out[j].CommitCount < key.CommitCount)) {
+			out[j+1] = out[j]
+			j--
+		}
+		out[j+1] = key
+	}
+	return out
+}
+
+func sortedIPRecords(m map[string]*github.IPRecord) []*github.IPRecord {
+	// Sort: public addresses first, then by commit count desc.
+	order := func(r *github.IPRecord) int {
+		if classify.ClassifyIP(r.IP) == classify.IPPublic {
+			return 0
+		}
+		return 1
+	}
+
+	out := make([]*github.IPRecord, 0, len(m))
+	for _, r := range m {
+		out = append(out, r)
+	}
+
 	for i := 1; i < len(out); i++ {
 		key := out[i]
 		j := i - 1

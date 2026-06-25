@@ -1,12 +1,12 @@
 # git-leak-check
 
-**Have you accidentally leaked your private e-mail address through Git commits?**
+**Have you accidentally leaked your private e-mail or IP address through Git commits?**
 
-`git-leak-check` scans the public commit history of any GitHub user and reports every e-mail address found, classified by risk level. Run it on your own account before a job interview or open-source contribution to make sure nothing private is exposed.
+`git-leak-check` scans the public commit history of any GitHub user and reports every e-mail address found (classified by risk level) plus any IP addresses exposed in commit messages. Run it on your own account before a job interview or open-source contribution to make sure nothing private is exposed.
 
 ```
   git-leak-check  —  scanning @torvalds
-  checking commit history for exposed e-mail addresses
+  checking commit history for exposed e-mail and IP addresses
 
   EMAIL                               NAME(S)       CLASS       COMMITS  FIRST SEEN IN
   ────────────────────────────────────────────────────────────────────────────────────
@@ -15,6 +15,15 @@
   dev@acme.io                         Alice Dev      info           7       work-repo
 
   3 unique address(es) found —  1 potential leak(s)  ·  1 safe (noreply)
+
+  IP addresses found in commit messages
+
+  IP ADDRESS       CLASS       COMMITS  FIRST SEEN IN
+  ──────────────────────────────────────────────────────
+  203.0.113.42     ⚠  public   3        my-project
+  192.168.1.10     private     1        dotfiles
+
+  2 unique IP address(es) found —  1 public  ·  1 private/reserved
 ```
 
 ---
@@ -26,6 +35,7 @@
 | **Full repo scan** | All public repos, paginated automatically |
 | **Smart classification** | `safe` · `⚠ leaked` · `info` |
 | **Private provider detection** | gmail, protonmail, icloud, gmx, web.de, t-online, posteo, tutanota, … |
+| **IP-address detection** | Scans commit messages for IPv4/IPv6 addresses; flags publicly routable ones |
 | **Concurrent** | Worker-pool (default 5 parallel requests) |
 | **Rate-limit aware** | Reads `X-RateLimit-*` headers; auto-pauses before hitting the wall |
 | **JSON output** | Machine-readable with `--json` |
@@ -99,6 +109,19 @@ git-leak-check your-github-username --json | jq '.records[] | select(.classifica
 
 ---
 
+## IP-address classification
+
+Commit messages are scanned for IPv4 and IPv6 addresses. Each one is classified as:
+
+| Class | Meaning |
+|---|---|
+| `⚠ public` | Globally routable address — may expose a server, home network, or VPN endpoint |
+| `private` | RFC 1918 (`10.x`, `172.16–31.x`, `192.168.x`), loopback, link-local, or unspecified — low risk |
+
+In `--json` mode these appear under the `ips` array, with `public_ips` / `private_ips` counts in `summary`.
+
+---
+
 ## How to fix a leak
 
 ### 1 — Stop leaking going forward
@@ -147,6 +170,7 @@ git-leak-check/
 │   │   └── types.go     # GitHub response types + EmailRecord
 │   ├── classify/
 │   │   ├── classifier.go    # Email classification logic
+│   │   ├── ip.go            # IP extraction + public/private classification
 │   │   └── classify_test.go # Table-driven unit tests
 │   └── output/
 │       ├── pretty.go    # Coloured terminal output

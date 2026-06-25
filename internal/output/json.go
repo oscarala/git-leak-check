@@ -12,12 +12,12 @@ import (
 
 // JSONRecord is the JSON representation of one e-mail address found during scanning.
 type JSONRecord struct {
-	Email          string          `json:"email"`
-	Names          []string        `json:"names"`
-	Classification string          `json:"classification"`
-	CommitCount    int             `json:"commit_count"`
-	FirstSeen      JSONOccurrence  `json:"first_seen"`
-	LastSeen       JSONOccurrence  `json:"last_seen"`
+	Email          string         `json:"email"`
+	Names          []string       `json:"names"`
+	Classification string         `json:"classification"`
+	CommitCount    int            `json:"commit_count"`
+	FirstSeen      JSONOccurrence `json:"first_seen"`
+	LastSeen       JSONOccurrence `json:"last_seen"`
 }
 
 // JSONOccurrence holds a single first/last occurrence in JSON output.
@@ -27,11 +27,21 @@ type JSONOccurrence struct {
 	Date string `json:"date"`
 }
 
+// JSONIPRecord is the JSON representation of one IP address found in commits.
+type JSONIPRecord struct {
+	IP             string         `json:"ip"`
+	Classification string         `json:"classification"`
+	CommitCount    int            `json:"commit_count"`
+	FirstSeen      JSONOccurrence `json:"first_seen"`
+	LastSeen       JSONOccurrence `json:"last_seen"`
+}
+
 // JSONOutput is the top-level JSON envelope.
 type JSONOutput struct {
-	Username string       `json:"username"`
-	Records  []JSONRecord `json:"records"`
-	Summary  JSONSummary  `json:"summary"`
+	Username string         `json:"username"`
+	Records  []JSONRecord   `json:"records"`
+	IPs      []JSONIPRecord `json:"ips"`
+	Summary  JSONSummary    `json:"summary"`
 }
 
 // JSONSummary holds aggregate counts.
@@ -40,6 +50,9 @@ type JSONSummary struct {
 	Safe           int `json:"safe"`
 	Warnings       int `json:"warnings"`
 	Info           int `json:"info"`
+	TotalIPs       int `json:"total_ips"`
+	PublicIPs      int `json:"public_ips"`
+	PrivateIPs     int `json:"private_ips"`
 }
 
 // PrintJSON writes the scan result as formatted JSON to w.
@@ -49,6 +62,7 @@ func PrintJSON(w io.Writer, result *github.ScanResult) error {
 	out := JSONOutput{
 		Username: result.Username,
 		Records:  make([]JSONRecord, 0, len(records)),
+		IPs:      make([]JSONIPRecord, 0, len(result.IPs)),
 	}
 
 	for _, rec := range records {
@@ -81,6 +95,31 @@ func PrintJSON(w io.Writer, result *github.ScanResult) error {
 		}
 	}
 	out.Summary.TotalAddresses = len(records)
+
+	for _, rec := range sortedIPRecords(result.IPs) {
+		cl := classify.ClassifyIP(rec.IP)
+		out.IPs = append(out.IPs, JSONIPRecord{
+			IP:             rec.IP,
+			Classification: string(cl),
+			CommitCount:    rec.CommitCount,
+			FirstSeen: JSONOccurrence{
+				Repo: rec.FirstSeen.Repo,
+				SHA:  shortSHA(rec.FirstSeen.SHA),
+				Date: FormatDate(rec.FirstSeen.Date),
+			},
+			LastSeen: JSONOccurrence{
+				Repo: rec.LastSeen.Repo,
+				SHA:  shortSHA(rec.LastSeen.SHA),
+				Date: FormatDate(rec.LastSeen.Date),
+			},
+		})
+		if cl == classify.IPPublic {
+			out.Summary.PublicIPs++
+		} else {
+			out.Summary.PrivateIPs++
+		}
+	}
+	out.Summary.TotalIPs = len(result.IPs)
 
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")

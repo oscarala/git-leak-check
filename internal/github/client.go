@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oscarala/git-leak-check/internal/classify"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -83,6 +84,7 @@ type ScanOptions struct {
 type ScanResult struct {
 	Username string
 	Records  map[string]*EmailRecord // keyed by e-mail address
+	IPs      map[string]*IPRecord    // keyed by IP address
 }
 
 // Scan runs the full scan and returns aggregated EmailRecords.
@@ -109,6 +111,7 @@ func (c *Client) Scan(ctx context.Context, opts ScanOptions) (*ScanResult, error
 	result := &ScanResult{
 		Username: opts.Username,
 		Records:  make(map[string]*EmailRecord),
+		IPs:      make(map[string]*IPRecord),
 	}
 
 	var (
@@ -152,6 +155,8 @@ func (c *Client) Scan(ctx context.Context, opts ScanOptions) (*ScanResult, error
 				if commit.Commit.Committer.Email != commit.Commit.Author.Email {
 					recordEmail(result.Records, commit.Commit.Committer, repo.FullName, commit.SHA)
 				}
+				// Scan the commit message for exposed IP addresses.
+				recordIPs(result.IPs, commit.Commit.Message, repo.FullName, commit.SHA, commit.Commit.Author.Date)
 			}
 			return nil
 		})
@@ -197,6 +202,27 @@ func recordEmail(records map[string]*EmailRecord, actor CommitActor, repo, sha s
 	}
 	if actor.Date.After(rec.LastSeen.Date) {
 		rec.LastSeen = occ
+	}
+}
+
+// recordIPs extracts IP addresses from text and upserts them into the map.
+func recordIPs(records map[string]*IPRecord, text, repo, sha string, date time.Time) {
+	for _, ip := range classify.ExtractIPs(text) {
+		rec, exists := records[ip]
+		if !exists {
+			rec = &IPRecord{IP: ip}
+			records[ip] = rec
+		}
+
+		rec.CommitCount++
+
+		occ := Occurrence{Repo: repo, SHA: sha, Date: date}
+		if rec.FirstSeen.Date.IsZero() || date.Before(rec.FirstSeen.Date) {
+			rec.FirstSeen = occ
+		}
+		if date.After(rec.LastSeen.Date) {
+			rec.LastSeen = occ
+		}
 	}
 }
 
